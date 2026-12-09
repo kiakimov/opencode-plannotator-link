@@ -1,0 +1,37 @@
+{
+  "name": "opencode-plannotator-link",
+  "version": "0.1.0",
+  "description": "Open Plannotator review URLs in the OpenCode 2 embedded browser.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "files": [
+    "dist/gui-experimental.cjs",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "vite build",
+    "prepack": "npm run build",
+    "dev": "vite build --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --conditions=browser --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@opencode/client": "2.4.5",
+    "@opencode/plugin": "2.4.5",
+    "@types/node": "24.12.2",
+    "solid-js": "1.9.17",
+    "typescript": "6.0.2",
+    "vite": "7.3.7",
+    "vite-plugin-solid": "2.11.10"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kiakimov/opencode-plannotator-link.git"
+  }
+}

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+.test-output/
+.code-review-graph/
+*.tgz
+*.tsbuildinfo
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example

@@ -13,7 +13,7 @@ It watches open session families, including descendants that are not displayed i
 
 Verified API declarations: `@opencode/plugin@2.4.5` and `@opencode/client@2.4.5`.
 Inspected host: OpenCode Desktop/server `2.4.6`.
-Inspected Plannotator: `@plannotator/opencode@0.29.25`.
+Inspected Plannotator: `@plannotator/opencode@0.29.26`, including its line-edit adapter.
 
 The GUI API is experimental. Recheck compatibility before upgrading OpenCode.
 
@@ -89,21 +89,45 @@ Names come from the already-loaded OpenCode session metadata. Missing or blank t
 Identical picker titles include an ID qualifier so they remain distinguishable. Names never identify an opening target.
 Rename events update picker labels without additional API reads.
 
+## Historical plans
+
+Selecting a completed plan opens its original Markdown in OpenCode's stock **Plan history** dialog.
+It is read-only, with no approval, feedback, or agent-resume action. A stopped Plannotator server is not needed.
+An active `submit_plan` still opens the exact live review URL in the root session's Browser.
+Known pending inbox notices take that route immediately, without reading assistant history.
+Delivery removes the pending marker; retained readiness alone does not classify an old review as live.
+
+The plugin reads the selected source sessions through OpenCode's public message API.
+It restores the submitted text, including line-range revisions, and matches the readiness notice to its submission.
+Line numbering and backing-file reset behavior follow the inspected Plannotator line-edit adapter.
+It does not choose by heading, guess an archive filename, restart old review servers, or add its own snapshot store.
+Missing input history or ambiguous concurrent submissions produce an explicit opening error instead of another version.
+History reads are on demand and stop after 15 seconds or when the plugin is cancelled.
+
+The viewer shows the original submitted text, not restored review annotations or a fresh approval workflow.
+**Copy URL** still copies the original address; an old address can lead to a stopped server.
+
 ## Readiness notifications
 
-A new live notice or recovered pending review shows a persistent, non-modal **Plan ready for review** toast.
-The toast and system notification identify the root session by name; picker rows name their source sessions.
-It does not dim the screen, steal focus, or block the rest of the app.
-Its **Open Plan** action opens that specific URL, even if another plan arrives or you switch sessions or servers.
-The toast shows its URL so the host keeps different reviews separate. System notification text omits the URL.
-If two toast messages would otherwise coincide, an ID qualifier keeps their session targets separate, including after a rename.
-Dismiss it manually or use its action. Loading delivered history does not announce old plans.
+A new live notice or recovered pending review requests a standard **Plan ready for review** system notification.
+It identifies the root session by name and omits the URL. No in-app readiness toast is shown.
+Loading delivered history does not announce old plans.
 Repeated events, promotion into history, and reconnects do not announce the same URL again within that plugin lifetime.
 
-The official `Attention.notify` API also requests the standard system notification while OpenCode is unfocused.
+The official `Attention.notify` API requests the system notification while OpenCode is unfocused.
 It follows **Settings > Notifications > Agent**, its sound settings, and operating-system permissions.
 Clicking the system notification returns to the root session; its toolbar opens the plan.
 A stable notification ID prevents duplicate system notifications across windows.
+
+The root session also shows a stock **Plan ready** pill above its composer.
+Click it to open the newest known ready plan directly in that root's Browser.
+Its accessible title includes the exact URL. It does not add a chat message or send text to the model.
+The pill disappears immediately when clicked, even if opening fails or is cancelled.
+Another ready URL shows it again; opening older plans does not bring back dismissed indicators.
+Dismissal is scoped to the server, root session, and URL, and survives reconnects within that plugin lifetime.
+Dismissal is kept only in window memory, not across plugin reloads.
+Descendant sessions do not show the pill. Reading delivered history alone does not show it either.
+It follows the monitor's readiness state, not Plannotator's final approval state.
 
 These are GUI and system notifications, not a chat message or a fabricated question/form.
 No prompt, synthetic message, agent interruption, or approval is sent to create them.
@@ -144,14 +168,17 @@ Relevant upstream sources:
 - HTTP(S) addresses keep their original hostname, dynamic port, path, query, and fragment.
 - URLs containing embedded credentials are refused, matching the Browser contract.
 - Plans are grouped by server and root session. Repeated notices merge their source sessions.
+  Reused or fixed URLs still collapse into one row per root, so not every review at that URL has a separate picker entry.
 - Double clicks and overlapping actions are suppressed.
 - **Repeated intentional opening can create another Browser tab**, including after a GUI restart.
   The official contract cannot find or focus an existing HTTP tab by URL.
 - Discovery and recovery do not open pages automatically.
-- Historical URLs stay selectable. A completed review's server may already have stopped.
+- Historical entries remain selectable and use read-only text recovery instead of the stopped server.
 - Browser owns page-loading errors. `Browser.open` provides no loading result to this plugin.
-- A temporarily unavailable server produces an error and a **Retry plans** action.
-- One unreadable session does not disable healthy families on that server.
+- Missing plans and discovery errors show no toolbar controls, readiness pill, or error toast.
+  `/open-plan` is unavailable without known plans. Discovery failures do not remove stored history.
+  A server's controls return after its next successful refresh, including after reconnect.
+  A retry keeps the error state until it succeeds, so cached controls do not briefly reappear.
 - Family snapshots are sequential and restart when new descendants appear.
   Large or rapidly growing families may refresh slowly.
 - Remote URLs are used exactly as announced. The plugin does not create proxies, tunnels, or port forwarding.
@@ -178,7 +205,8 @@ The bundled GUI is also exercised against official SDK tokens and Solid reactivi
 That harness does not replace an interactive Desktop approval/restart test.
 It covers compact headers, reconnects, replacement server data, Browser timeout, cancellation, and disposal.
 The event fixture performs the host's automatic Solid-owner cleanup, so session rerenders must not remove live monitoring.
-It also checks live picker updates, non-modal readiness, notification deduplication, and exact toast targets across servers.
+It also checks live picker updates, system notification deduplication, and exact pill targets across servers.
+Pill tests cover immediate one-shot dismissal, failed opening, reconnects, and new-plan reappearance.
 Date-label tests cover local midnight, UTC midnight, and year changes.
 Session-name tests cover missing and duplicate titles, live renames, and a rename racing an older snapshot.
 

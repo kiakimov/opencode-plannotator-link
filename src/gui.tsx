@@ -1,7 +1,8 @@
-import { Command, Plugin, Slot, type SessionRef, type ToastHandle } from "@opencode/plugin/gui"
+import { Command, ComposerPill, Plugin, Slot, type SessionRef } from "@opencode/plugin/gui"
 import { Browser } from "@opencode/plugin/gui/browser"
 import { createEffect, createRoot, createSignal, onCleanup, Show } from "solid-js"
 import { createPlanActions } from "./actions.ts"
+import { loadPlanDocument } from "./history.ts"
 import { PlanMonitor, type PlanState } from "./monitor.ts"
 import { planOptions, sessionLabel, type Plan } from "./plans.ts"
 
@@ -10,6 +11,7 @@ export default Plugin.define({
     const browser = ctx.use(Browser)
     const [states, setStates] = createSignal<Record<string, PlanState>>({})
     const [busy, setBusy] = createSignal(false)
+    const [dismissedPlans, setDismissedPlans] = createSignal<ReadonlySet<string>>(new Set())
     const monitors = new Map<string, {
       monitor: PlanMonitor
       data: SessionRef["server"]["data"]
@@ -18,7 +20,6 @@ export default Plugin.define({
     }>()
     const refs = new Map<string, SessionRef>()
     const notified = new Set<string>()
-    const toasts = new Map<string, { serverID: string; plan: Plan; message: string; handle: ToastHandle }>()
 
     createEffect(() => {
       const current = ctx.sessions.current()
@@ -66,7 +67,6 @@ export default Plugin.define({
 
     onCleanup(() => {
       for (const entry of monitors.values()) entry.dispose()
-      for (const toast of toasts.values()) toast.handle.dismiss()
     })
 
     const plans = (key: string) => {
@@ -77,11 +77,35 @@ export default Plugin.define({
       return state?.plans.filter((plan) => plan.rootID === rootID) ?? []
     }
 
+    const canShowPlans = (session: SessionRef | undefined) =>
+      !!session && !states()[session.server.id]?.error && plans(session.key).length > 0
+
     const open = async (plan: Plan, key: string) => {
       const origin = refs.get(key)
       if (!origin) throw new Error("This session is no longer open.")
       const serverID = origin.server.id
+      const currentKey = ctx.sessions.current()?.key
+      const pending = states()[serverID]?.pending.some((item) =>
+        item.rootID === plan.rootID && item.url === plan.url && item.created <= plan.created,
+      )
+      const document = pending ? { mode: "live" } as const : await loadPlanDocument(plan, origin.server.client, ctx.signal)
+      ctx.signal.throwIfAborted()
+      if (!refs.has(key)) throw new Error("This session is no longer open.")
+      if (ctx.sessions.current()?.key !== currentKey) throw new Error("The session changed while loading the plan. Open it again.")
       ctx.tabs.open({ server: serverID, id: plan.rootID }, { focus: true })
+      if (document.mode === "history") {
+        ctx.dialogs.open((dialog) => (
+          <ctx.ui.Dialog
+            title="Plan history"
+            description="Read-only snapshot. Approval and feedback are not available."
+            size="x-large"
+            footer={<ctx.ui.Button onClick={dialog.close}>Close</ctx.ui.Button>}
+          >
+            <ctx.ui.Markdown text={document.text} />
+          </ctx.ui.Dialog>
+        ))
+        return
+      }
 
       const target = await new Promise<{ session: SessionRef; pane: Browser }>((resolve, reject) => {
         createRoot((dispose) => {
@@ -141,46 +165,14 @@ export default Plugin.define({
     createEffect(() => {
       if (ctx.signal.aborted) return
       const current = states()
-      for (const [key, toast] of toasts) {
-        const state = current[toast.serverID]
-        const unavailable = state && !state.loading && !state.error && !state.plans.some((plan) =>
-          plan.rootID === toast.plan.rootID && plan.url === toast.plan.url,
-        )
-        if (!monitors.has(toast.serverID) || unavailable) {
-          toast.handle.dismiss()
-          toasts.delete(key)
-        }
-      }
       for (const [serverID, state] of Object.entries(current)) {
         for (const plan of state.ready) {
           const key = JSON.stringify([serverID, plan.rootID, plan.url])
           if (notified.has(key)) continue
           notified.add(key)
-          const title = "Plan ready for review"
-          let message = `Session ${sessionLabel(plan.rootID, state.titles)}`
-          // An older toast may still show its pre-rename name; prevent the host from replacing it.
-          while ([...toasts.values()].some((toast) => toast.message === message && toast.plan.url === plan.url)) {
-            message += ` (${serverID}/${plan.rootID})`
-          }
-          const handle = ctx.toast.show({
-            title,
-            description: `${message}\n${plan.url}`,
-            persistent: true,
-            actions: [{
-              label: "Open Plan",
-              run: () => {
-                const ref = [...refs.values()].find((ref) =>
-                  ref.server.id === serverID && states()[serverID]?.roots.get(ref.id) === plan.rootID,
-                )
-                if (ref) void run("open", ref.key, plan)
-                else failed(new Error("Could not locate this plan's session. Refresh plans and try again."))
-              },
-            }],
-          })
-          toasts.set(key, { serverID, plan, message, handle })
           void ctx.attention.notify({
-            title,
-            message,
+            title: "Plan ready for review",
+            message: `Session ${sessionLabel(plan.rootID, state.titles)}`,
             id: `${ctx.id}:${key}`,
             session: { server: serverID, id: plan.rootID },
           })
@@ -193,38 +185,50 @@ export default Plugin.define({
       title: "Open Plan",
       section: "session",
       slash: { name: "open-plan" },
-      enabled: !!ctx.sessions.current(),
+      enabled: canShowPlans(ctx.sessions.current()),
       run: async () => {
         const session = ctx.sessions.current()
         if (!session) return
         await monitors.get(session.server.id)?.monitor.refresh()
+        if (!canShowPlans(session)) return
         await run("open", session.key)
       },
     }))
 
+    ctx.add(ComposerPill, {
+      id: "plan-ready",
+      show: (input) => {
+        const state = states()[input.session.server.id]
+        if (state?.error || state?.roots.get(input.session.id) !== input.session.id) return
+        const plan = state.ready.find((plan) => plan.rootID === input.session.id)
+        if (!plan) return
+        const id = JSON.stringify([input.session.server.id, plan.rootID, plan.url])
+        if (dismissedPlans().has(id)) return
+        const key = input.session.key
+        return {
+          label: "Plan ready",
+          title: `Plan ready for review · ${plan.url}`,
+          icon: "globe",
+          tone: "warning",
+          run: () => {
+            setDismissedPlans((previous) => new Set(previous).add(id))
+            void run("open", key, plan)
+          },
+        }
+      },
+    })
+
     ctx.add(Slot, {
       at: "session.header",
       render: (input) => {
-        const state = () => states()[input.session.server.id]
-        const available = () => plans(input.session.key)
-        const retry = () => void monitors.get(input.session.server.id)?.monitor.refresh()
         return (
           <Show when={input.active}>
-            <Show when={available().length}>
+            <Show when={canShowPlans(input.session)}>
               <ctx.ui.Tooltip value="Open Plan">
                 <ctx.ui.IconButton icon="globe" label="Open Plan" disabled={busy()} onClick={() => void run("open", input.session.key)} />
               </ctx.ui.Tooltip>
               <ctx.ui.Tooltip value="Copy URL">
                 <ctx.ui.IconButton icon="copy" label="Copy URL" disabled={busy()} onClick={() => void run("copy", input.session.key)} />
-              </ctx.ui.Tooltip>
-            </Show>
-            <Show when={state()?.error}>
-              <ctx.ui.Tooltip value={`Could not refresh plans: ${state()?.error}`}>
-                <Show when={input.compact} fallback={
-                  <ctx.ui.Button size="small" disabled={state()?.loading} onClick={retry}>Retry plans</ctx.ui.Button>
-                }>
-                  <ctx.ui.IconButton icon="refresh" label="Retry plans" disabled={state()?.loading} onClick={retry} />
-                </Show>
               </ctx.ui.Tooltip>
             </Show>
           </Show>

@@ -13,6 +13,8 @@ export interface PlanState {
   plans: Plan[]
   /** Pending recovery and live notices may notify; reading delivered history must stay quiet. */
   ready: Plan[]
+  /** Only notices still in the inbox may bypass historical reconstruction. */
+  pending: Plan[]
   roots: ReadonlyMap<string, string>
   titles: ReadonlyMap<string, string>
   loading: boolean
@@ -33,8 +35,9 @@ export class PlanMonitor {
   private sessions = new Map<string, SessionInfo>()
   private notices = new Map<string, Notice>()
   private ready = new Map<string, Notice>()
+  private pending = new Map<string, Notice>()
   private roots = new Map<string, string>()
-  private active?: { controller: AbortController; updates: Update[]; members: Set<string>; renamed: Map<string, string> }
+  private active?: { controller: AbortController; updates: Update[]; pendingUpdates: Update[]; members: Set<string>; renamed: Map<string, string> }
   private stopped = false
   private scheduled = false
   private loading = false
@@ -59,17 +62,18 @@ export class PlanMonitor {
     this.active?.controller.abort()
     const run = {
       controller: new AbortController(), updates: [] as Update[],
+      pendingUpdates: [] as Update[],
       members: new Set(this.watched), renamed: new Map<string, string>(),
     }
     this.active = run
     this.loading = true
-    this.error = undefined
     this.publish()
     const request = { signal: run.controller.signal }
     const sessions = new Map<string, SessionInfo>()
     const roots = new Map<string, string>()
     const notices = new Map<string, Notice>()
     const ready = new Map<string, Notice>()
+    const pendingNotices = new Map<string, Notice>()
     const errors = new Map<string, string>()
     const failed = (id: string, error: unknown) => {
       request.signal.throwIfAborted()
@@ -149,6 +153,7 @@ export class PlanMonitor {
         this.apply(this.notices, update)
         this.apply(this.ready, update)
       }
+      for (const update of run.pendingUpdates) this.apply(this.pending, update)
       this.publish()
 
       // shortcut: family reads are sequential; bound concurrency if large families make refresh slow.
@@ -160,6 +165,7 @@ export class PlanMonitor {
             if (item.type === "synthetic") {
               this.add(notices, id, item.id, item.payload.text, item.time.created)
               this.add(ready, id, item.id, item.payload.text, item.time.created)
+              this.add(pendingNotices, id, item.id, item.payload.text, item.time.created)
             }
           }
           let cursor: string | null | undefined
@@ -183,6 +189,9 @@ export class PlanMonitor {
           for (const [key, notice] of this.ready) {
             if (notice.sessionID === id && !ready.has(key)) ready.set(key, notice)
           }
+          for (const [key, notice] of this.pending) {
+            if (notice.sessionID === id && !pendingNotices.has(key)) pendingNotices.set(key, notice)
+          }
         }
       }
 
@@ -192,11 +201,13 @@ export class PlanMonitor {
         this.apply(notices, update)
         this.apply(ready, update)
       }
+      for (const update of run.pendingUpdates) this.apply(pendingNotices, update)
       for (const [id, title] of run.renamed) this.rename(sessions, id, title)
       this.sessions = sessions
       this.roots = roots
       this.notices = notices
       this.ready = ready
+      this.pending = pendingNotices
       this.error = [...errors].map(([id, message]) => `${id}: ${message}`).join("; ") || undefined
     } catch (error) {
       if (this.stopped || this.active !== run) return
@@ -245,6 +256,13 @@ export class PlanMonitor {
 
   private event(event: OpenCodeEvent) {
     if (this.stopped) return
+    if (event.type === "session.inbox.delivered") {
+      const update = { type: "cancel", sessionID: event.data.sessionID, id: event.data.inboxID } as const
+      this.active?.pendingUpdates.push(update)
+      this.apply(this.pending, update)
+      if (this.roots.has(event.data.sessionID)) this.publish()
+      return
+    }
     let update: Update | undefined
     if (event.type === "session.inbox.enqueued" && event.data.item.type === "synthetic") {
       const url = noticeURL(event.data.item.payload.text)
@@ -284,7 +302,7 @@ export class PlanMonitor {
           this.roots.delete(id)
           this.sessions.delete(id)
         }
-        for (const collection of [this.notices, this.ready]) {
+        for (const collection of [this.notices, this.ready, this.pending]) {
           for (const [key, notice] of collection) {
             if (removed.has(notice.sessionID)) collection.delete(key)
           }
@@ -297,9 +315,12 @@ export class PlanMonitor {
     if (!update) return
     const sessionID = update.type === "notice" ? update.notice.sessionID : update.sessionID
     this.active?.updates.push(update)
+    const isPending = event.type === "session.inbox.enqueued" || event.type === "session.inbox.cancelled"
+    if (isPending) this.active?.pendingUpdates.push(update)
     if (this.roots.has(sessionID)) {
       this.apply(this.notices, update)
       this.apply(this.ready, update)
+      if (isPending) this.apply(this.pending, update)
       this.publish()
     } else if (update.type === "notice" && this.watched.length && !this.active?.members.has(sessionID)) {
       // A child can announce its URL before its creation event reaches this window.
@@ -316,6 +337,7 @@ export class PlanMonitor {
     this.options.publish({
       plans: groupPlans(this.notices.values(), this.roots),
       ready: groupPlans(this.ready.values(), this.roots),
+      pending: groupPlans(this.pending.values(), this.roots),
       roots: new Map(this.roots),
       titles,
       loading: this.loading,

@@ -27,6 +27,14 @@ function enqueued(sessionID: string, url = "http://localhost:53127/?token=%2F", 
   }
 }
 
+function delivered(sessionID: string, inboxID = "msg_notice"): OpenCodeEvent {
+  return {
+    id: "evt_delivered", type: "session.inbox.delivered", created: 3,
+    durable: { aggregateID: sessionID, seq: 2, version: 1 },
+    data: { sessionID, inboxID },
+  }
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((done) => { resolve = done })
@@ -40,7 +48,7 @@ function fixture(initial = [session("root")]) {
   const reads: string[] = []
   const listeners = new Set<(event: OpenCodeEvent) => void>()
   const waiters = new Set<() => void>()
-  let state: PlanState = { plans: [], ready: [], roots: new Map(), titles: new Map(), loading: false }
+  let state: PlanState = { plans: [], ready: [], pending: [], roots: new Map(), titles: new Map(), loading: false }
   const client: ReadClient = {
     session: {
       get: async ({ sessionID }) => {
@@ -397,6 +405,28 @@ test("a failed reread retains known URLs for that session and exposes the error"
   assert.match(f.state.error ?? "", /root.*Disconnected/)
 })
 
+test("retains its discovery error throughout a retry until the complete snapshot succeeds", async (t) => {
+  const f = fixture()
+  t.after(() => f.monitor.dispose())
+  f.client.session.inbox.list = async () => { throw new Error("Disconnected") }
+  f.monitor.watch(["root"])
+  await f.settled()
+  const error = f.state.error
+  assert.match(error ?? "", /Disconnected/)
+
+  const pending = deferred<SessionInboxInfo[]>()
+  const started = deferred<void>()
+  t.after(() => pending.resolve([]))
+  f.client.session.inbox.list = async () => { started.resolve(); return pending.promise }
+  const refresh = f.monitor.refresh()
+  assert.equal(f.state.error, error, "Starting a retry must not briefly reopen the UI gate")
+  await started.promise
+  assert.equal(f.state.error, error, "Metadata publication must not clear the error before history loads")
+  pending.resolve([])
+  await refresh
+  assert.equal(f.state.error, undefined)
+})
+
 test("reading delivered history never announces old plans as newly ready", async (t) => {
   const f = fixture()
   t.after(() => f.monitor.dispose())
@@ -463,4 +493,56 @@ test("a rename before the metadata snapshot returns wins over its old title", as
   info.resolve({ ...session("root"), title: "Old title" })
   await f.settled()
   assert.equal(f.state.titles.get("root"), "New title")
+})
+
+test("pending review routing ends on inbox delivery even though readiness is retained", async (t) => {
+  const f = fixture()
+  t.after(() => f.monitor.dispose())
+  f.monitor.watch(["root"])
+  await f.settled()
+  f.emit(enqueued("root"))
+  assert.equal(f.state.pending.length, 1)
+  f.emit(delivered("root"))
+  assert.equal(f.state.pending.length, 0)
+  assert.equal(f.state.ready.length, 1)
+  assert.equal(f.state.plans.length, 1)
+  f.emit({
+    id: "evt_synthetic", type: "session.synthetic", created: 4,
+    durable: { aggregateID: "root", seq: 3, version: 1 },
+    data: { sessionID: "root", text: "Plannotator session ready: http://localhost:53127/?token=%2F" },
+  })
+  assert.equal(f.state.pending.length, 0, "A delivered synthetic message must not reopen live routing")
+})
+
+test("delivery during a snapshot cannot resurrect a stale pending URL", async (t) => {
+  const f = fixture()
+  t.after(() => f.monitor.dispose())
+  f.inbox.set("root", [notice("root")])
+  f.monitor.watch(["root"])
+  await f.settled()
+  assert.equal(f.state.pending.length, 1)
+  const started = deferred<void>()
+  const history = deferred<{ data: SessionMessageInfo[]; cursor: { next: null } }>()
+  f.client.message.list = async () => { started.resolve(); return history.promise }
+  const refresh = f.monitor.refresh()
+  await started.promise
+  f.emit(delivered("root"))
+  assert.equal(f.state.pending.length, 0)
+  history.resolve({ data: [], cursor: { next: null } })
+  await refresh
+  assert.equal(f.state.pending.length, 0)
+  assert.equal(f.state.plans.length, 1)
+})
+
+test("a failed reread retains known pending routing until delivery or successful refresh", async (t) => {
+  const f = fixture()
+  t.after(() => f.monitor.dispose())
+  f.inbox.set("root", [notice("root")])
+  f.monitor.watch(["root"])
+  await f.settled()
+  f.client.session.inbox.list = async () => { throw new Error("Disconnected") }
+  await f.monitor.refresh()
+  assert.equal(f.state.pending.length, 1)
+  f.emit(delivered("root"))
+  assert.equal(f.state.pending.length, 0)
 })

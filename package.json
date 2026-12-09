@@ -1,6 +1,6 @@
 {
   "name": "opencode-plannotator-link",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Open Plannotator review URLs in the OpenCode 2 embedded browser.",
   "license": "MIT",
   "type": "module",

@@ -11,6 +11,7 @@ import type { Plan } from "../src/plans.ts"
 interface Button {
   label: string
   kind: "button" | "icon"
+  icon?: string
   disabled?: boolean
   click(): void
 }
@@ -38,7 +39,6 @@ test("bundle handles header, root Browser, reconnect, timeout, cancellation, and
   const controller = new AbortController()
   const subscriptions = new Set<(event: unknown) => void>()
   const calls: string[] = []
-  const copied: string[] = []
   const opened: { id: string; url: string }[] = []
   const errors: unknown[] = []
   let errorReady: (() => void) | undefined
@@ -167,8 +167,6 @@ test("bundle handles header, root Browser, reconnect, timeout, cancellation, and
   const header = new Promise<void>((done) => { headerReady = done })
   let openedReady!: () => void
   const opening = new Promise<void>((done) => { openedReady = done })
-  let copiedReady!: () => void
-  const copying = new Promise<void>((done) => { copiedReady = done })
   let picker: sdk.SelectOptions<Plan> | undefined
   const currentPicker = () => picker
   let pickerOpened: (() => void) | undefined
@@ -210,7 +208,6 @@ test("bundle handles header, root Browser, reconnect, timeout, cancellation, and
         return new Promise<Plan | undefined>((done) => { selectPlan = done })
       },
     },
-    system: { async copy(address: string) { copied.push(address); copiedReady() } },
     toast: {
       show(options: sdk.ToastOptions) {
         assert.equal(options.variant, "error", "Readiness must use system notifications and the pill, never a GUI toast")
@@ -235,8 +232,8 @@ test("bundle handles header, root Browser, reconnect, timeout, cancellation, and
         const button = { kind: "button", label: props.children, get disabled() { return props.disabled }, click: props.onClick }
         return button
       },
-      IconButton(props: { label: string; disabled?: boolean; onClick(): void }) {
-        return { kind: "icon", label: props.label, get disabled() { return props.disabled }, click: props.onClick }
+      IconButton(props: { icon: string; label: string; disabled?: boolean; onClick(): void }) {
+        return { kind: "icon", icon: props.icon, label: props.label, get disabled() { return props.disabled }, click: props.onClick }
       },
       Tooltip(props: { children: unknown }) { return props.children },
     },
@@ -248,7 +245,7 @@ test("bundle handles header, root Browser, reconnect, timeout, cancellation, and
     else if (value && typeof value === "object" && "label" in value && "click" in value && "kind" in value) {
       if (typeof value.label === "string" && typeof value.click === "function" && (value.kind === "button" || value.kind === "icon")) {
         const click = value.click
-        buttons.push({ kind: value.kind, label: value.label, click: () => click() })
+        buttons.push({ kind: value.kind, label: value.label, icon: "icon" in value ? String(value.icon) : undefined, click: () => click() })
       }
     }
   }
@@ -317,8 +314,12 @@ test("bundle handles header, root Browser, reconnect, timeout, cancellation, and
   setCurrent({ ...child })
   assert.equal(subscriptions.size, 1, "The real host removes effect-owned listeners on session rerender")
   assert.equal(buttons.find((button) => button.label === "Open Plan")?.kind, "icon")
+  assert.equal(buttons.find((button) => button.label === "Open Plan")?.icon, "checklist")
+  assert.deepEqual(buttons.map((button) => button.label), ["Open Plan"], "The header must not offer URL copying")
   setCompact(true)
   assert.equal(buttons.find((button) => button.label === "Open Plan")?.kind, "icon")
+  assert.equal(buttons.find((button) => button.label === "Open Plan")?.icon, "checklist")
+  assert.deepEqual(buttons.map((button) => button.label), ["Open Plan"], "Compact headers must not offer URL copying")
   assert.equal(notifications.length, 1)
   assert.equal(notifications[0].title, "Plan ready for review")
   assert.equal(notifications[0].session?.id, "root")
@@ -360,13 +361,7 @@ test("bundle handles header, root Browser, reconnect, timeout, cancellation, and
   await replaced
   assert.equal(notifications.length, 1)
   assert.ok(showPill(), "A transient reconnect must not dismiss an unclicked pill")
-  assert.ok(buttons.some((button) => button.label === "Copy URL"))
-  buttons.find((button) => button.label === "Copy URL")?.click()
-  await copying
-  assert.equal(currentPicker(), undefined, "Copying the only plan must not show a menu")
-  // Let clipboard completion release the action guard before the next click.
-  await new Promise<void>((done) => setImmediate(done))
-  assert.deepEqual(copied, [url])
+  assert.deepEqual(buttons.map((button) => button.label), ["Open Plan"], "Reconnect must not restore URL copying")
   assert.equal(action.slash.name, "open-plan")
   const firstPill = showPill()
   assert.ok(firstPill?.run)
@@ -605,6 +600,8 @@ test("bundle handles header, root Browser, reconnect, timeout, cancellation, and
   await failedOpening
   assert.equal(opened.length, 5)
   assert.equal(errors.length, 2, "Unavailable Browser should report its bounded timeout")
+  assert.match((errors[1] as sdk.ToastOptions).description ?? "", /browser is unavailable/i)
+  assert.doesNotMatch((errors[1] as sdk.ToastOptions).description ?? "", /copy/i)
   assert.equal(showPill(otherRoot), undefined, "A failed opening must not bring back the dismissed pill")
   const navigation = new Promise<void>((done) => { navigated = done })
   const cancelled = action.run()

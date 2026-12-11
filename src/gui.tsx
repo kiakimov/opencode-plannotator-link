@@ -114,7 +114,7 @@ export default Plugin.define({
             if (error) reject(error)
             else if (session && pane) resolve({ session, pane })
           }
-          const timer = setTimeout(() => finish(new Error("The embedded browser is unavailable. Use Copy URL or try again.")), 5000)
+          const timer = setTimeout(() => finish(new Error("The embedded browser is unavailable. Try again.")), 5000)
           const aborted = () => finish(new Error("Opening the plan was cancelled."))
           ctx.signal.addEventListener("abort", aborted, { once: true })
           onCleanup(() => {
@@ -157,7 +157,6 @@ export default Plugin.define({
         },
       }),
       open,
-      copy: (url) => ctx.system.copy(url),
       busy: setBusy,
       error: failed,
     })
@@ -191,7 +190,7 @@ export default Plugin.define({
         if (!session) return
         await monitors.get(session.server.id)?.monitor.refresh()
         if (!canShowPlans(session)) return
-        await run("open", session.key)
+        await run(session.key)
       },
     }))
 
@@ -212,7 +211,7 @@ export default Plugin.define({
           tone: "warning",
           run: () => {
             setDismissedPlans((previous) => new Set(previous).add(id))
-            void run("open", key, plan)
+            void run(key, plan)
           },
         }
       },
@@ -225,10 +224,7 @@ export default Plugin.define({
           <Show when={input.active}>
             <Show when={canShowPlans(input.session)}>
               <ctx.ui.Tooltip value="Open Plan">
-                <ctx.ui.IconButton icon="globe" label="Open Plan" disabled={busy()} onClick={() => void run("open", input.session.key)} />
-              </ctx.ui.Tooltip>
-              <ctx.ui.Tooltip value="Copy URL">
-                <ctx.ui.IconButton icon="copy" label="Copy URL" disabled={busy()} onClick={() => void run("copy", input.session.key)} />
+                <ctx.ui.IconButton icon="checklist" label="Open Plan" disabled={busy()} onClick={() => void run(input.session.key)} />
               </ctx.ui.Tooltip>
             </Show>
           </Show>

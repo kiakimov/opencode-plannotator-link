@@ -2,7 +2,7 @@
 
 Open Plannotator review URLs inside the root session's OpenCode 2 embedded browser.
 
-The plugin adds an **Open Plan** icon, **Copy URL**, and `/open-plan`. Multiple plans open a searchable selection menu.
+The plugin adds an **Open Plan** checklist icon and `/open-plan`. Multiple plans open a searchable selection menu.
 It watches open session families, including descendants that are not displayed in their own tabs.
 
 ## Requirements
@@ -78,8 +78,7 @@ Do not run it for a version already published locally.
 4. Approve or request changes in the original Plannotator page.
 
 Opening from a descendant navigates to the root session and opens that session's Browser.
-**Copy URL** uses the same selection logic and preserves the exact address.
-If Browser is unavailable, copying still works. The plugin never opens an external browser automatically.
+The header has no URL-copy button. The plugin never opens an external browser automatically.
 
 The picker lists every known plan, newest first, and updates while it is open.
 Its labels start with local 24-hour time (`HH:mm`, without seconds). When the family spans several local calendar days,
@@ -105,7 +104,6 @@ Missing input history or ambiguous concurrent submissions produce an explicit op
 History reads are on demand and stop after 15 seconds or when the plugin is cancelled.
 
 The viewer shows the original submitted text, not restored review annotations or a fresh approval workflow.
-**Copy URL** still copies the original address; an old address can lead to a stopped server.
 
 ## Readiness notifications
 
@@ -185,7 +183,7 @@ Relevant upstream sources:
 - The embedded Browser is not available in Web/TUI. No custom iframe or fallback browser is provided.
 
 Monitoring exposes only API reads. Opening uses GUI navigation and the official
-`Browser` contract from `@opencode/plugin/gui/browser`; copying uses the host clipboard.
+`Browser` contract from `@opencode/plugin/gui/browser`.
 The plugin does not call prompt, synthetic, command, interrupt, agent-switching, or inbox-mutation APIs.
 It never changes Plannotator's approval, feedback, delivery, or agent handoff workflow.
 Plannotator may still open its own external browser according to its existing configuration.
@@ -200,10 +198,11 @@ npm pack --dry-run
 ```
 
 Tests cover exact URL parsing, session ancestry, pagination, pending recovery, event/snapshot races,
-server isolation, deletion, cleanup, selection, clipboard failures, and double-click protection.
+server isolation, deletion, cleanup, selection, Browser failures, and double-click protection.
 The bundled GUI is also exercised against official SDK tokens and Solid reactivity with a simulated host.
 That harness does not replace an interactive Desktop approval/restart test.
 It covers compact headers, reconnects, replacement server data, Browser timeout, cancellation, and disposal.
+It checks the checklist icon and absence of URL-copy controls in both header layouts.
 The event fixture performs the host's automatic Solid-owner cleanup, so session rerenders must not remove live monitoring.
 It also checks live picker updates, system notification deduplication, and exact pill targets across servers.
 Pill tests cover immediate one-shot dismissal, failed opening, reconnects, and new-plan reappearance.

@@ -6,12 +6,11 @@ interface Actions {
   plans(key: string): readonly Plan[]
   choose(plans: () => readonly Plan[], key: string): Promise<Plan | undefined>
   open(plan: Plan, key: string): Promise<void>
-  copy(url: string): Promise<void>
   busy(value: boolean): void
   error(error: unknown): void
 }
 
-/** Button, slash command, and clipboard share one selection and double-click guard. */
+/** Header button, slash command, and readiness pill share one selection and double-click guard. */
 export function createPlanActions(actions: Actions) {
   let busy = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -25,7 +24,7 @@ export function createPlanActions(actions: Actions) {
     release()
   }, { once: true })
 
-  return async (kind: "open" | "copy", key: string, announced?: Plan) => {
+  return async (key: string, announced?: Plan) => {
     if (actions.signal.aborted) return
     if (busy) {
       if (announced) actions.error(new Error("Another plan action is in progress. Try again from the session header."))
@@ -46,11 +45,8 @@ export function createPlanActions(actions: Actions) {
         throw new Error("This plan is no longer available. Refresh the plans and try again.")
       }
 
-      if (kind === "copy") await actions.copy(plan.url)
-      else {
-        await actions.open(plan, key)
-        opened = true
-      }
+      await actions.open(plan, key)
+      opened = true
     } catch (error) {
       if (!actions.signal.aborted) actions.error(error)
     } finally {
